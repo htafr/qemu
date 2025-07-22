@@ -2286,13 +2286,15 @@ static void virtio_pci_realize(PCIDevice *pci_dev, Error **errp)
         }
 
 #ifdef CONFIG_LIBSPDM
-        doe_offset = PCI_CONFIG_SPACE_SIZE;
-        pcie_doe_init(pci_dev, &pci_dev->doe_spdm, doe_offset,
-                    doe_spdm_dev_prot, true, 0);
-        init_default_spdm_dev(virtio_pci_spdm_dev);
-        virtio_pci_spdm_dev->doe_cap = &pci_dev->doe_spdm;
+        if (pci_bus_is_express(pci_get_bus(pci_dev))) {
+            doe_offset = PCI_CONFIG_SPACE_SIZE;
+            pcie_doe_init(pci_dev, &pci_dev->doe_spdm, doe_offset,
+                        doe_spdm_dev_prot, true, 0);
+            init_default_spdm_dev(virtio_pci_spdm_dev);
+            virtio_pci_spdm_dev->doe_cap = &pci_dev->doe_spdm;
 
-        spdm_responder_init(virtio_pci_spdm_dev);
+            spdm_responder_init(virtio_pci_spdm_dev);
+        }
 #endif
     } else {
         /*

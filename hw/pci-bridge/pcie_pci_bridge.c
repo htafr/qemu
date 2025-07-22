@@ -72,13 +72,15 @@ static void pcie_pci_bridge_realize(PCIDevice *d, Error **errp)
     }
 
 #ifdef CONFIG_LIBSPDM
-    doe_offset = PCI_CONFIG_SPACE_SIZE;
-    pcie_doe_init(d, &d->doe_spdm, doe_offset,
-                  doe_spdm_dev_prot, true, 0);
-    init_default_spdm_dev(ppbridge_spdm_dev);
-    ppbridge_spdm_dev->doe_cap = &d->doe_spdm;
+    if (pci_bus_is_express(pci_get_bus(d))) {
+        doe_offset = PCI_CONFIG_SPACE_SIZE;
+        pcie_doe_init(d, &d->doe_spdm, doe_offset,
+                    doe_spdm_dev_prot, true, 0);
+        init_default_spdm_dev(ppbridge_spdm_dev);
+        ppbridge_spdm_dev->doe_cap = &d->doe_spdm;
 
-    spdm_responder_init(ppbridge_spdm_dev);
+        spdm_responder_init(ppbridge_spdm_dev);
+    }
 #endif
 
     Error *local_err = NULL;
