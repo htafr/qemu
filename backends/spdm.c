@@ -874,6 +874,14 @@ void *spdm_responder_init(SpdmDev *spdm_dev)
             LIBSPDM_TRANSPORT_TAIL_SIZE,
             libspdm_transport_pci_doe_encode_message,
             libspdm_transport_pci_doe_decode_message);
+    } else if (spdm_dev->use_transport_layer == SOCKET_TRANSPORT_TYPE_NONE) {
+        libspdm_register_transport_layer_func(
+            spdm_dev->spdm_context,
+            LIBSPDM_MAX_SPDM_MSG_SIZE,
+            spdm_dev->transport_header_size,
+            spdm_dev->transport_tail_size,
+            spdm_dev->spdm_transport_encode_message,
+            spdm_dev->spdm_transport_decode_message);
     } else {
         g_free(spdm_dev->spdm_context);
         spdm_dev->spdm_context = NULL;

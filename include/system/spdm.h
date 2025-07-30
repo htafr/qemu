@@ -29,15 +29,18 @@
 #pragma GCC diagnostic pop
 #pragma GCC diagnostic pop
 
-#define QEMU_SPDM_DEBUG 1 
-#if QEMU_SPDM_DEBUG 
-#define SPDM_DEBUG(fmt, ...) g_print("[QEMU @ %s]: " fmt, __func__, ##__VA_ARGS__)
+#define PRINT_BUFFER(buf, size)                 \
+    g_printf("[QEMU @ %s]:\n\t", __func__);       \
+    for (size_t i = 0; i < size; i++) {         \
+        if ((i % 16 == 0) && (i != 0)) {        \
+            g_printf("\n\t");                     \
+        }                                       \
+        g_printf("%02X ", ((uint8_t *)buf)[i]); \
+    };                                          \
+    g_printf("\n");
 #define CHECKPOINT() SPDM_DEBUG("CHECKPOINT\n")
-#else 
-#define SPDM_DEBUG(fmt, ...) {}
-#endif
 
-#define SPDM_TIMEOUT  1000000   // 1 second
+#define LIBSPDM_TIMEOUT  1000000   // 1 second
 
 #define SPDM_BLK_APP_TAMPER   0x01
 #define SPDM_BLK_APP_MSG      0x02
@@ -153,6 +156,7 @@ struct SpdmDev {
 
     DOECap *doe_cap;
     USBDevice *usb_device;
+    void *tpm_emu;
 
     /* The developer can choose to use only a buffer or to separate them */
     uint8_t sender_buffer[LIBSPDM_SENDER_BUFFER_SIZE];
@@ -210,7 +214,10 @@ struct SpdmDev {
     uint32_t exe_connection;
 
     uint32_t exe_session;
-    
+
+    uint32_t transport_header_size;
+    uint32_t transport_tail_size;
+
     /* Methods */ 
     libspdm_return_t (*spdm_get_response_vendor_defined_request)(
         void *spdm_context, const uint32_t *session_id, bool is_app_message,
@@ -225,6 +232,16 @@ struct SpdmDev {
                                                     size_t *request_size,
                                                     void **request,
                                                     uint64_t timeout);
+    libspdm_return_t (*spdm_transport_encode_message)(
+        void *spdm_context, const uint32_t *session_id, bool is_app_message,
+        bool is_request_message, size_t message_size, void *message,
+        size_t *transport_message_size, void **transport_message);
+
+    libspdm_return_t (*spdm_transport_decode_message)(
+        void *spdm_context, uint32_t **session_id,
+        bool *is_app_message, bool is_request_message,
+        size_t transport_message_size, void *transport_message,
+        size_t *message_size, void **message);
 
     /**
      * Notify the session state to a session APP.
