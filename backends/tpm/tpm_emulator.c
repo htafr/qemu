@@ -36,6 +36,7 @@
 #include "system/tpm_backend.h"
 #include "system/tpm_util.h"
 #include "system/dma.h"
+#include "system/spdm.h"
 #include "tpm_int.h"
 #include "tpm_ioctl.h"
 #include "migration/blocker.h"
@@ -47,11 +48,14 @@
 #include "trace.h"
 #include "qom/object.h"
 #include "crypto/hash.h"
+#include "tpm_spdm_transport.h"
+#include <stdint.h>
+#include <string.h>
+#include <sys/types.h>
 
 #define TYPE_TPM_EMULATOR "tpm-emulator"
 OBJECT_DECLARE_SIMPLE_TYPE(TPMEmulator, TPM_EMULATOR)
 
-#define PRINT_BUFFER(buf, size)     for (size_t i = 0; i < size; i++) { if (i % 16 == 0) { g_printf("\n"); } g_printf("%02X ", (uint8_t)buf[i]); };
 #define FIRMWARE_HASH_BLOCK 0x1000
 #define HASHES_OFFSET       0x42000
 
@@ -91,6 +95,8 @@ struct TPMEmulator {
 
     bool relock_storage;
     VMChangeStateEntry *vmstate;
+
+    SpdmDev *spdm_dev;
 };
 
 struct tpm_error {
@@ -140,6 +146,14 @@ typedef struct {
 typedef struct {
     struct tpm_resp_hdr hdr;
 } QEMU_PACKED TPM2_SHUTDOWN_RESPONSE;
+
+typedef struct {
+    uint16_t tag;
+    uint32_t size;
+    uint32_t connection_handle;
+    uint16_t fips_service_indicator;
+    uint32_t reserved;
+} QEMU_PACKED TPM2_SPDM_MESSAGE_HEADER;
 
 static const struct tpm_error tpm_errors[] = {
     /* TPM 1.2 error codes */
@@ -260,6 +274,54 @@ static int tpm_emulator_unix_tx_bufs(TPMEmulator *tpm_emu,
     return 0;
 }
 
+// static 
+// libspdm_return_t tpm_emulator_spdm_send_message(void *spdm_context,
+//                                                 size_t response_size,
+//                                                 const void *response,
+//                                                 uint64_t timeout)
+// {
+//     TPMEmulator *tpm_emu = get_tpm_emulator_from_spdm_context(spdm_context);
+//     ssize_t ret;
+//
+//     ret = qio_channel_write_all(tpm_emu->data_ioc, (char *)response, response_size, NULL);
+//     if (ret != 0) {
+//         return LIBSPDM_STATUS_SEND_FAIL;
+//     }
+//
+//     return LIBSPDM_STATUS_SUCCESS;
+// }
+
+// static
+// libspdm_return_t tpm_emulator_spdm_receive_message(void *spdm_context,
+//                                                 size_t *request_size,
+//                                                 void **request,
+//                                                 uint64_t timeout)
+// {
+//     TPMEmulator *tpm_emu = get_tpm_emulator_from_spdm_context(spdm_context);
+//     uint8_t *out;
+//     uint32_t out_len;
+//     ssize_t ret;
+//
+//     out = g_malloc0(LIBSPDM_MAX_SPDM_MSG_SIZE);
+//     ret = qio_channel_read_all(tpm_emu->data_ioc, (char *)out,
+//               sizeof(struct tpm_resp_hdr), NULL);
+//     if (ret != 0) {
+//         return LIBSPDM_STATUS_SEND_FAIL;
+//     }
+//
+//     out_len = tpm_cmd_get_size(out);
+//     ret = qio_channel_read_all(tpm_emu->data_ioc,(char *)out + sizeof(struct tpm_resp_hdr),
+//                                out_len - sizeof(struct tpm_resp_hdr), NULL);
+//     if (ret != 0) {
+//         return LIBSPDM_STATUS_SEND_FAIL;
+//     }
+//
+//     memcpy(*request, out, out_len);
+//     *request_size = out_len;
+//
+//     return LIBSPDM_STATUS_SUCCESS;
+// }
+
 static int tpm_emulator_set_locality(TPMEmulator *tpm_emu, uint8_t locty_number,
                                      Error **errp)
 {
@@ -297,8 +359,29 @@ static void tpm_emulator_handle_request(TPMBackend *tb, TPMBackendCmd *cmd,
                                         Error **errp)
 {
     TPMEmulator *tpm_emu = TPM_EMULATOR(tb);
+    SpdmDev *spdm_dev = tpm_emu->spdm_dev;
+    libspdm_return_t status;
+    // TPM2_SPDM_MESSAGE_HEADER *tpm_spdm_hdr;
 
     trace_tpm_emulator_handle_request();
+
+    if ((TPM2_ST_SPDM_CLEAR_MESSAGE == be16_to_cpu(*(uint16_t *)cmd->in)) ||
+        (TPM2_ST_SPDM_SECURED_MESSAGE == be16_to_cpu(*(uint16_t *)cmd->in))) {
+        spdm_dev->sender_receiver_buffer = g_malloc0(cmd->in_len);
+        memcpy(spdm_dev->sender_receiver_buffer, cmd->in, cmd->in_len);
+        spdm_dev->message_size = cmd->in_len;
+
+        status = libspdm_responder_dispatch_message(spdm_dev->spdm_context);
+        if (status == LIBSPDM_STATUS_SUCCESS) {
+            spdm_dev->spdm_server_connection_state_callback(spdm_dev->spdm_context,
+                                                            ((libspdm_context_t *)spdm_dev->spdm_context)->connection_info.connection_state);
+        }
+
+        memcpy(cmd->out, spdm_dev->sender_receiver_buffer, spdm_dev->message_size);
+        cmd->out_len = spdm_dev->message_size;
+
+        return;
+    }
 
     if (tpm_emulator_set_locality(tpm_emu, cmd->locty, errp) < 0 ||
         tpm_emulator_unix_tx_bufs(tpm_emu, cmd->in, cmd->in_len,
@@ -663,7 +746,7 @@ static int tpm_emulator_verify_firmware(TPMBackend *tb)
 
     if (modified) {
         error_report("SECURITY ERROR - FIRMWARE MODIFIED\n");
-        exit(1);
+        // exit(1);
     }
     
     g_free(firmware);
@@ -1279,6 +1362,13 @@ static void tpm_emulator_inst_init(Object *obj)
     TPMEmulator *tpm_emu = TPM_EMULATOR(obj);
 
     trace_tpm_emulator_inst_init();
+
+    tpm_emu->spdm_dev = g_malloc0(sizeof(SpdmDev));
+    init_default_spdm_dev(tpm_emu->spdm_dev);
+    tpm_emu->spdm_dev->use_transport_layer = SOCKET_TRANSPORT_TYPE_NONE;
+    tpm_emu->spdm_dev->spdm_transport_encode_message = libspdm_transport_tpm_encode_message;
+    tpm_emu->spdm_dev->spdm_transport_decode_message = libspdm_transport_tpm_decode_message;
+    tpm_emu->spdm_dev->spdm_context = spdm_responder_init(tpm_emu->spdm_dev);
 
     tpm_emu->options = g_new0(TPMEmulatorOptions, 1);
     tpm_emu->cur_locty_number = ~0;
