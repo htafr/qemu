@@ -784,7 +784,7 @@ void init_default_spdm_dev(SpdmDev *spdm_dev)
         SPDM_GET_CAPABILITIES_RESPONSE_FLAGS_SET_KEY_PAIR_INFO_CAP |
         0);
     spdm_dev->use_capability_flags = 0;
-    spdm_dev->use_basic_mut_auth = 0;
+    spdm_dev->use_basic_mut_auth = 1;
     spdm_dev->use_mut_auth = 
         SPDM_KEY_EXCHANGE_RESPONSE_MUT_AUTH_REQUESTED_WITH_ENCAP_REQUEST;
     spdm_dev->use_measurement_summary_hash_type =
@@ -801,6 +801,7 @@ void init_default_spdm_dev(SpdmDev *spdm_dev)
         SPDM_ALGORITHMS_MEASUREMENT_HASH_ALGO_TPM_ALG_SHA_384 |
         SPDM_ALGORITHMS_MEASUREMENT_HASH_ALGO_TPM_ALG_SHA_256;
     spdm_dev->support_hash_algo =
+        SPDM_ALGORITHMS_BASE_HASH_ALGO_TPM_ALG_SHA_512 |
         SPDM_ALGORITHMS_BASE_HASH_ALGO_TPM_ALG_SHA_384 |
         SPDM_ALGORITHMS_BASE_HASH_ALGO_TPM_ALG_SHA_256;
     spdm_dev->support_asym_algo =

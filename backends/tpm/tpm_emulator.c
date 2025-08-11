@@ -53,6 +53,9 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include "private_key.h"
+#include "public_key.h"
+
 #define TYPE_TPM_EMULATOR "tpm-emulator"
 OBJECT_DECLARE_SIMPLE_TYPE(TPMEmulator, TPM_EMULATOR)
 
@@ -641,24 +644,66 @@ err_exit:
     return 1;
 }
 
+static int find_uefi_variable(uint8_t *vars, size_t vars_len, size_t *offset,
+                              const uint8_t *var_name, const size_t var_name_size)
+{
+    int found = 1;
+
+    for (*offset = 0; *offset < vars_len; (*offset)++) {
+        found = memcmp((void *)(vars + *offset), (void *)var_name, var_name_size);
+        if (found == 0) {
+            *offset += var_name_size + 2; // Var name + 2 bytes to access the variable value
+            break;
+        }
+    }
+
+    return found;
+}
+
 /**
  * ! Secure Boot
  */
+const uint8_t firmware_hash_var[] = { 
+    0x46, 0x00, 0x69, 0x00, 0x72, 0x00, 0x6D, 0x00,
+    0x77, 0x00, 0x61, 0x00, 0x72, 0x00, 0x65, 0x00,
+    0x48, 0x00, 0x61, 0x00, 0x73, 0x00, 0x68, 0x00
+};
+const size_t firmware_hash_var_size = sizeof(firmware_hash_var);
+
+const uint8_t firmware_hash_sign_var[] = {
+    0x46, 0x00, 0x69, 0x00, 0x72, 0x00, 0x6D, 0x00,
+    0x48, 0x00, 0x61, 0x00, 0x73, 0x00, 0x68, 0x00,
+    0x53, 0x00, 0x69, 0x00, 0x67, 0x00, 0x6E, 0x00
+};
+const size_t firmware_hash_sign_var_size = sizeof(firmware_hash_sign_var);
+
+#include <gnutls/gnutls.h>
+#include <gnutls/x509.h>
+#include <gnutls/abstract.h>
 static int tpm_emulator_verify_firmware(TPMBackend *tb)
 {
     TPMEmulator *tpm_emu = TPM_EMULATOR(tb);
     MemoryRegion *sysmem = get_system_memory();
     MemoryRegion *mr;
-    MemoryRegion *flash0;
-    MemoryRegion *flash1;
+    MemoryRegion *flash0_mr;
+    MemoryRegion *flash1_mr;
     uint8_t *firmware;
+    uint8_t *flash0;
+    uint8_t *flash1;
     uint8_t *firmware_hash;
+    uint8_t *firmware_hash_sign;
+    size_t offset;
     MemTxResult rc;
     ptm_hdata hdata;
     ptm_res res;
     uint32_t idx;
     uint32_t firmware_len;
     uint32_t remain;
+    gnutls_privkey_t privkey;
+    gnutls_pubkey_t pubkey;
+    uint8_t private_key_buf[2048];
+    int8_t ch;
+    size_t index = 0;
     int ret;
     int modified;
 
@@ -667,40 +712,59 @@ static int tpm_emulator_verify_firmware(TPMBackend *tb)
      */
     QTAILQ_FOREACH(mr, &sysmem->subregions, subregions_link) {
         if (strstr(mr->name, "flash0")) {
-            flash0 = mr;
+            flash0_mr = mr;
         } else if (strstr(mr->name, "flash1")) {
-            flash1 = mr;
+            flash1_mr = mr;
+        } else if (strstr(mr->name, "cryptodev-backend")) {
+            g_print("found cryptodev-backend\n");
         }
     }
 
     /** 
      * 2) Read flashes
      */
-    firmware_len = flash0->size + flash1->size;
+    firmware_hash = NULL;
+    firmware_hash_sign = NULL;
+    firmware_len = flash0_mr->size + flash1_mr->size;
     firmware = g_malloc0(firmware_len);
-    if (flash0->addr < flash1->addr) {
-        rc = read_flash(flash0, firmware);
+    flash0 = g_malloc0(flash0_mr->size);
+    flash1 = g_malloc0(flash1_mr->size);
+    if (flash0_mr->addr < flash1_mr->addr) {
+        rc = read_flash(flash0_mr, flash0);
         if (rc == MEMTX_OK) {
-            rc = read_flash(flash1, firmware + flash0->size);
+            rc = read_flash(flash1_mr, flash1);
         } else {
             goto err_exit;
         }
     } else {
-        rc = read_flash(flash1, firmware);
+        rc = read_flash(flash1_mr, flash1);
         if (rc == MEMTX_OK) {
-            rc = read_flash(flash0, firmware + flash1->size);
+            rc = read_flash(flash0_mr, flash0);
         } else {
             goto err_exit;
         }
     }
 
-    // Retrive firmware hash value
-    firmware_hash = g_malloc0(FIRMWARE_HASH_BLOCK);
-    memcpy(firmware_hash, firmware + HASHES_OFFSET, FIRMWARE_HASH_BLOCK);
-    memset(firmware + HASHES_OFFSET, 0xFF, FIRMWARE_HASH_BLOCK);
+
+    // Retrieve firmware hash value
+    firmware_hash = g_malloc0(32 * sizeof(uint8_t)); // SHA256 size
+    ret = find_uefi_variable(flash1, flash1_mr->size, &offset,
+                             firmware_hash_var, firmware_hash_var_size);
+    if (ret != 0) {
+        goto err_exit;
+    }
+    memcpy(firmware_hash, flash1 + offset, 32);
+
+    firmware_hash_sign = g_malloc0(256 * sizeof(uint8_t));
+    ret = find_uefi_variable(flash1, flash1_mr->size, &offset,
+                             firmware_hash_sign_var, firmware_hash_sign_var_size);
+    if (ret != 0) {
+        goto err_exit;
+    }
+    memcpy(firmware_hash_sign, flash1 + offset, 256 * sizeof(uint8_t));
 
     /**
-     * 3) Hash flashes and extend to PCR 0
+     * 3) Hash flash and extend to PCR 0
      */
     ret = tpm_emulator_ctrlcmd(tpm_emu, CMD_HASH_START, &res, 0,
                             sizeof(res), sizeof(ptm_res));
@@ -709,14 +773,14 @@ static int tpm_emulator_verify_firmware(TPMBackend *tb)
     }
 
     idx = 0;
-    while (idx < firmware_len) {
-        remain = firmware_len - idx;
+    while (idx < flash0_mr->size) {
+        remain = flash0_mr->size - idx;
         if (remain > sizeof(hdata.u.req.data)) {
             remain = sizeof(hdata.u.req.data);
         }
 
         hdata.u.req.length = cpu_to_be32(remain);
-        memcpy(hdata.u.req.data, firmware + idx, remain);
+        memcpy(hdata.u.req.data, flash0 + idx, remain);
 
         ret = tpm_emulator_ctrlcmd(tpm_emu, CMD_HASH_DATA, &hdata,
                                    offsetof(ptm_hdata, u.req.data) + remain, 
@@ -744,18 +808,85 @@ static int tpm_emulator_verify_firmware(TPMBackend *tb)
         goto err_exit;
     }
 
+    // gnutls_datum_t firmware_hash_datum = {
+    //     firmware_hash,
+    //     32*sizeof(uint8_t)
+    // };
+    // gnutls_datum_t firmware_hash_sign_datum = {
+    //     firmware_hash_sign,
+    //     256*sizeof(uint8_t)
+    // };
+    //
+    // gnutls_global_init();
+    //
+    // privkey = g_malloc0(sizeof(gnutls_privkey_t));
+    // pubkey = g_malloc0(sizeof(gnutls_pubkey_t));
+    //
+    // ret = gnutls_privkey_init(&privkey);
+    // if (ret != GNUTLS_E_SUCCESS) {
+    //     error_report("Error initializing gnutls_privkey_t - %s\n", gnutls_strerror(ret));
+    //     goto err_exit;
+    // }
+    //
+    // ret = gnutls_pubkey_init(&pubkey);
+    // if (ret != GNUTLS_E_SUCCESS) {
+    //     error_report("Error initializing gnutls_pubkey_t - %s\n", gnutls_strerror(ret));
+    //     goto err_exit;
+    // }
+    //
+    // FILE *private_key_fp = fopen("keys/PK.key", "r");
+    // if (private_key_fp == NULL) {
+    //     goto err_exit;
+    // }
+    // while ((ch = fgetc(private_key_fp)) != EOF) {
+    //     private_key_buf[index++] = (uint8_t)ch;
+    // }
+    // ret = fclose(private_key_fp);
+    // if (ret != 0) {
+    //     goto err_exit;
+    // }
+    // const gnutls_datum_t private_key_datum = {
+    //     (unsigned char *)private_key_buf,
+    //     sizeof(uint8_t) * index
+    // };
+    //
+    // ret = gnutls_privkey_import_x509_raw(privkey, &private_key_datum, GNUTLS_X509_FMT_PEM, NULL, 0);
+    // if (ret != GNUTLS_E_SUCCESS) {
+    //     error_report("Error trying to convert to abstract private key - %s\n", gnutls_strerror(ret));
+    //     goto err_exit;
+    // }
+    //
+    // ret = gnutls_pubkey_import_privkey(pubkey, privkey, 0, 0);
+    // if (ret != GNUTLS_E_SUCCESS) {
+    //     error_report("Error trying to import public key - %s\n", gnutls_strerror(ret));
+    //     goto err_exit;
+    // }
+    //
+    // ret = gnutls_pubkey_verify_data2(pubkey, GNUTLS_SIGN_RSA_PSS_SHA256, 0,
+    //                                  &firmware_hash_datum, &firmware_hash_sign_datum);
+    // if (ret != GNUTLS_E_SUCCESS) {
+    //     error_report("Error verifying firmware hash - %s\n", gnutls_strerror(ret));
+    //     goto err_exit;
+    // }
+    //
     if (modified) {
         error_report("SECURITY ERROR - FIRMWARE MODIFIED\n");
-        // exit(1);
+        exit(1);
     }
-    
+
     g_free(firmware);
+    g_free(flash0);
+    g_free(flash1);
     g_free(firmware_hash);
+    g_free(firmware_hash_sign);
     return 0;
-    
+
 err_exit:
     g_free(firmware);
+    g_free(flash0);
+    g_free(flash1);
     g_free(firmware_hash);
+    g_free(firmware_hash_sign);
     return -1;
 }
 
