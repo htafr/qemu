@@ -53,9 +53,6 @@
 #include <string.h>
 #include <sys/types.h>
 
-#include "private_key.h"
-#include "public_key.h"
-
 #define TYPE_TPM_EMULATOR "tpm-emulator"
 OBJECT_DECLARE_SIMPLE_TYPE(TPMEmulator, TPM_EMULATOR)
 
@@ -808,70 +805,70 @@ static int tpm_emulator_verify_firmware(TPMBackend *tb)
         goto err_exit;
     }
 
-    // gnutls_datum_t firmware_hash_datum = {
-    //     firmware_hash,
-    //     32*sizeof(uint8_t)
-    // };
-    // gnutls_datum_t firmware_hash_sign_datum = {
-    //     firmware_hash_sign,
-    //     256*sizeof(uint8_t)
-    // };
-    //
-    // gnutls_global_init();
-    //
-    // privkey = g_malloc0(sizeof(gnutls_privkey_t));
-    // pubkey = g_malloc0(sizeof(gnutls_pubkey_t));
-    //
-    // ret = gnutls_privkey_init(&privkey);
-    // if (ret != GNUTLS_E_SUCCESS) {
-    //     error_report("Error initializing gnutls_privkey_t - %s\n", gnutls_strerror(ret));
-    //     goto err_exit;
-    // }
-    //
-    // ret = gnutls_pubkey_init(&pubkey);
-    // if (ret != GNUTLS_E_SUCCESS) {
-    //     error_report("Error initializing gnutls_pubkey_t - %s\n", gnutls_strerror(ret));
-    //     goto err_exit;
-    // }
-    //
-    // FILE *private_key_fp = fopen("keys/PK.key", "r");
-    // if (private_key_fp == NULL) {
-    //     goto err_exit;
-    // }
-    // while ((ch = fgetc(private_key_fp)) != EOF) {
-    //     private_key_buf[index++] = (uint8_t)ch;
-    // }
-    // ret = fclose(private_key_fp);
-    // if (ret != 0) {
-    //     goto err_exit;
-    // }
-    // const gnutls_datum_t private_key_datum = {
-    //     (unsigned char *)private_key_buf,
-    //     sizeof(uint8_t) * index
-    // };
-    //
-    // ret = gnutls_privkey_import_x509_raw(privkey, &private_key_datum, GNUTLS_X509_FMT_PEM, NULL, 0);
-    // if (ret != GNUTLS_E_SUCCESS) {
-    //     error_report("Error trying to convert to abstract private key - %s\n", gnutls_strerror(ret));
-    //     goto err_exit;
-    // }
-    //
-    // ret = gnutls_pubkey_import_privkey(pubkey, privkey, 0, 0);
-    // if (ret != GNUTLS_E_SUCCESS) {
-    //     error_report("Error trying to import public key - %s\n", gnutls_strerror(ret));
-    //     goto err_exit;
-    // }
-    //
-    // ret = gnutls_pubkey_verify_data2(pubkey, GNUTLS_SIGN_RSA_PSS_SHA256, 0,
-    //                                  &firmware_hash_datum, &firmware_hash_sign_datum);
-    // if (ret != GNUTLS_E_SUCCESS) {
-    //     error_report("Error verifying firmware hash - %s\n", gnutls_strerror(ret));
-    //     goto err_exit;
-    // }
-    //
     if (modified) {
         error_report("SECURITY ERROR - FIRMWARE MODIFIED\n");
         exit(1);
+    }
+
+    gnutls_datum_t firmware_hash_datum = {
+        firmware_hash,
+        32*sizeof(uint8_t)
+    };
+    gnutls_datum_t firmware_hash_sign_datum = {
+        firmware_hash_sign,
+        256*sizeof(uint8_t)
+    };
+
+    gnutls_global_init();
+
+    privkey = g_malloc0(sizeof(gnutls_privkey_t));
+    pubkey = g_malloc0(sizeof(gnutls_pubkey_t));
+
+    ret = gnutls_privkey_init(&privkey);
+    if (ret != GNUTLS_E_SUCCESS) {
+        error_report("Error initializing gnutls_privkey_t - %s\n", gnutls_strerror(ret));
+        goto err_exit;
+    }
+
+    ret = gnutls_pubkey_init(&pubkey);
+    if (ret != GNUTLS_E_SUCCESS) {
+        error_report("Error initializing gnutls_pubkey_t - %s\n", gnutls_strerror(ret));
+        goto err_exit;
+    }
+
+    FILE *private_key_fp = fopen("keys/PK.key", "r");
+    if (private_key_fp == NULL) {
+        goto err_exit;
+    }
+    while ((ch = fgetc(private_key_fp)) != EOF) {
+        private_key_buf[index++] = (uint8_t)ch;
+    }
+    ret = fclose(private_key_fp);
+    if (ret != 0) {
+        goto err_exit;
+    }
+    const gnutls_datum_t private_key_datum = {
+        (unsigned char *)private_key_buf,
+        sizeof(uint8_t) * index
+    };
+
+    ret = gnutls_privkey_import_x509_raw(privkey, &private_key_datum, GNUTLS_X509_FMT_PEM, NULL, 0);
+    if (ret != GNUTLS_E_SUCCESS) {
+        error_report("Error trying to convert to abstract private key - %s\n", gnutls_strerror(ret));
+        goto err_exit;
+    }
+
+    ret = gnutls_pubkey_import_privkey(pubkey, privkey, 0, 0);
+    if (ret != GNUTLS_E_SUCCESS) {
+        error_report("Error trying to import public key - %s\n", gnutls_strerror(ret));
+        goto err_exit;
+    }
+
+    ret = gnutls_pubkey_verify_data2(pubkey, GNUTLS_SIGN_RSA_PSS_SHA256, 0,
+                                     &firmware_hash_datum, &firmware_hash_sign_datum);
+    if (ret != GNUTLS_E_SUCCESS) {
+        error_report("Error verifying firmware hash - %s\n", gnutls_strerror(ret));
+        goto err_exit;
     }
 
     g_free(firmware);
