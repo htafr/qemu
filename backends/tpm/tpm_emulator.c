@@ -501,9 +501,9 @@ static int tpm_emulator_set_buffer_size(TPMBackend *tb,
     TPMEmulator *tpm_emu = TPM_EMULATOR(tb);
     ptm_setbuffersize psbs;
 
-    // if (tpm_emulator_stop_tpm(tb) < 0) {
-    //     return -1;
-    // }
+    if (tpm_emulator_stop_tpm(tb) < 0) {
+        return -1;
+    }
 
     psbs.u.req.buffersize = cpu_to_be32(wanted_size);
 
@@ -864,7 +864,7 @@ static int tpm_emulator_verify_firmware(TPMBackend *tb)
         goto err_exit;
     }
 
-    ret = gnutls_pubkey_verify_data2(pubkey, GNUTLS_SIGN_RSA_PSS_SHA256, 0,
+    ret = gnutls_pubkey_verify_data2(pubkey, GNUTLS_SIGN_RSA_SHA256, 0,
                                      &firmware_hash_datum, &firmware_hash_sign_datum);
     if (ret != GNUTLS_E_SUCCESS) {
         error_report("Error verifying firmware hash - %s\n", gnutls_strerror(ret));
