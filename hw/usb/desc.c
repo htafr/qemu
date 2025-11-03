@@ -829,17 +829,17 @@ int usb_desc_handle_control(USBDevice *dev, USBPacket *p,
         // g_print("[QEMU @ %s]: SPDM Request - %X\n", __func__, request);
         // Length = Size of the SPDM message + One byte with the value of the total message
         // TODO: The size surpasses one byte, change it to two bytes
-        if (value == 0) {
+        if (index == 0) {
             data[0] = spdm_dev->message_size + 2;
             data[1] = (spdm_dev->message_size + 2) >> 8;
             memcpy((data + 2), spdm_dev->sender_receiver_buffer, spdm_dev->message_size);
         } else {
             // Must take one because the offset may lose one byte between transmissions
-            value -= 2;
+            index -= 2;
             memcpy(
                 data,
-                spdm_dev->sender_receiver_buffer + (value * sizeof(uint8_t)),
-                spdm_dev->message_size - value
+                spdm_dev->sender_receiver_buffer + (index * sizeof(uint8_t)),
+                spdm_dev->message_size - index
                 );
         }
         p->actual_length = length;
