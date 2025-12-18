@@ -309,4 +309,10 @@ void spdm_dev_server_session_state_callback(void *spdm_context,
  **/
 void spdm_dev_server_connection_state_callback(
     void *spdm_context, libspdm_connection_state_t connection_state);
+
+libspdm_return_t spdm_dev_get_response_vendor_defined_request(
+    void *spdm_context, const uint32_t *session_id, bool is_app_message,
+    size_t request_size, const void *request, size_t *response_size,
+    void *response);
+
 #endif /* QEMU_SPDM_H */

@@ -666,6 +666,16 @@ void spdm_dev_server_connection_state_callback(
     return;
 }
 
+libspdm_return_t spdm_dev_get_response_vendor_defined_request(
+    void *spdm_context, const uint32_t *session_id, bool is_app_message,
+    size_t request_size, const void *request, size_t *response_size,
+    void *response)
+{
+    memcpy(response, request, request_size);
+    *response_size = request_size;
+    return LIBSPDM_STATUS_SUCCESS;
+}
+
 libspdm_return_t spdm_dev_acquire_buffer(void *context, void **msg_buf_ptr)
 {
     SpdmDev *dev = get_spdm_dev_from_context(context);
@@ -753,8 +763,8 @@ void init_default_spdm_dev(SpdmDev *spdm_dev)
     spdm_dev->sender_receiver_buffer_acquired = false;
 
     spdm_dev->use_transport_layer = SOCKET_TRANSPORT_TYPE_PCI_DOE;
-    spdm_dev->use_version = SPDM_MESSAGE_VERSION_13;
-    spdm_dev->use_secured_message_version = SECURED_SPDM_VERSION_12 | SECURED_SPDM_VERSION_11;
+    spdm_dev->use_version = SPDM_MESSAGE_VERSION_12;
+    spdm_dev->use_secured_message_version = SECURED_SPDM_VERSION_12;
     spdm_dev->use_responder_capability_flags =
         (0 | SPDM_GET_CAPABILITIES_RESPONSE_FLAGS_CACHE_CAP |
         SPDM_GET_CAPABILITIES_RESPONSE_FLAGS_CERT_CAP | /* conflict with SPDM_GET_CAPABILITIES_RESPONSE_FLAGS_PUB_KEY_ID_CAP */
@@ -829,6 +839,7 @@ void init_default_spdm_dev(SpdmDev *spdm_dev)
     spdm_dev->spdm_device_receive_message = spdm_dev_receive_message;
     spdm_dev->spdm_server_connection_state_callback = spdm_dev_server_connection_state_callback;
     spdm_dev->spdm_server_session_state_callback = spdm_dev_server_session_state_callback;
+    spdm_dev->spdm_get_response_vendor_defined_request = spdm_dev_get_response_vendor_defined_request;
     spdm_dev->spdm_device_acquire_sender_buffer = spdm_dev_acquire_buffer;
     spdm_dev->spdm_device_release_sender_buffer = spdm_dev_release_buffer;
     spdm_dev->spdm_device_acquire_receiver_buffer = spdm_dev_acquire_buffer;
